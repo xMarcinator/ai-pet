@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Calm CPU and memory of one pet on Windows, run from Git Bash (never PowerShell): pet-calm.sh's method with the
 # sampler (scripts/perf/sampler) for what Linux reads from /proc. The pet starts in a sandbox data folder
-# (AIPET_DATA_DIR, its own pipe and MCP port, so it runs beside your pet) wearing the avatar named, settles for 60 s
-# with no events, then 5 samples of 30 s. CPU is user + kernel time over each sample as a percentage of one core;
-# memory the working set and private bytes after the settle. Prints one tab-separated line: label, median CPU %, the
-# samples, working set kB, private kB.
+# (AIPET_DATA_DIR, its own pipe and MCP port, sandbox Claude and Codex folders) wearing the avatar named, settles for
+# 60 s with no events, then 5 samples of 30 s. Quit your own pet first: on Windows every pet takes the single-instance
+# mutex Local\AiPetApp whatever AIPET_PIPE says, so a measured pet started beside yours quits at once. CPU is user +
+# kernel time over each sample as a percentage of one core; memory the working set and private bytes after the settle.
+# Prints one tab-separated line: label, median CPU %, the samples, working set kB, private kB.
 #
 #   scripts/perf/pet-calm-windows.sh <label> <avatar> [theme] -- <pet exe…>
 #
@@ -26,19 +27,21 @@ shift
 here=$(cd "$(dirname "$0")" && pwd)
 exe=; [[ ${OS:-} == Windows_NT ]] && exe=.exe
 settle=${SETTLE:-60} samples=${SAMPLES:-5} window=${WINDOW:-30}
-max_cpu=${MAX_CPU:-10} quiet_for=${QUIET:-30} wait=${WAIT:-600}
+max_cpu=${MAX_CPU:-300} quiet_for=${QUIET:-30} wait=${WAIT:-600}
 port=${AIPET_PORT:-47741}
 
 if [[ -z ${SAMPLER:-} ]]; then
     if [[ ! -f $here/sampler/out/sampler.dll ]]; then
         command -v dotnet >/dev/null || { echo "the sampler needs the .NET 8 SDK (dotnet), or SAMPLER set" >&2; exit 2; }
-        dotnet build -c Release -o "$here/sampler/out" "$here/sampler/sampler.csproj" >/dev/null
+        dotnet build -c Release -p:UseAppHost=false -o "$here/sampler/out" "$here/sampler/sampler.csproj" >/dev/null
     fi
     SAMPLER="dotnet $here/sampler/out/sampler.dll"
 fi
 # shellcheck disable=SC2086
 sampler() { $SAMPLER "$@" | tr -d '\r'; }
 now_ms() { echo $(($(date +%s%N) / 1000000)); }
+# a path as the pet reads it: Windows programs get C:\…, not Git Bash's /tmp/…
+native() { if [[ $exe == .exe ]]; then cygpath -w "$1"; else echo "$1"; fi; }
 
 # the machine-CPU gate (Windows has no load average)
 waited=0
@@ -58,7 +61,7 @@ while true; do
 done
 
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/pet-calm.XXXXXX")
-mkdir -p "$sandbox/AiPet"
+mkdir -p "$sandbox/AiPet" "$sandbox/claude" "$sandbox/codex"
 theme_field=
 [[ -n $theme ]] && theme_field=",\"AvatarTheme\":\"$theme\""
 printf '{"Pills":true,"OnTop":true,"Avatar":"%s"%s,"Music":false,"WindowHeight":600}\n' "$avatar" "$theme_field" \
@@ -72,14 +75,18 @@ if [[ ${LISTENER:-on} == off ]]; then
     helpers+=($!)
     sleep 1
 fi
-AIPET_DATA_DIR="$sandbox/AiPet" AIPET_PIPE="$pipe" AIPET_PORT="$port" "$@" >"$sandbox/pet.log" 2>&1 </dev/null &
-pid=$!
+pid=
 cleanup() {
-    kill "$pid" "${helpers[@]}" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    rm -rf "$sandbox"
+    [[ -n $pid ]] && kill "$pid" 2>/dev/null
+    ((${#helpers[@]})) && kill "${helpers[@]}" 2>/dev/null
+    wait 2>/dev/null
+    # the pet's files come free a moment after it has gone; a sandbox that won't go is reported, not fatal
+    rm -rf "$sandbox" 2>/dev/null || { sleep 2; rm -rf "$sandbox" 2>/dev/null; } || echo "left behind: $sandbox" >&2
+    return 0
 }
 trap cleanup EXIT
+AIPET_DATA_DIR="$(native "$sandbox/AiPet")" AIPET_PIPE="$pipe" AIPET_PORT="$port"     CLAUDE_CONFIG_DIR="$(native "$sandbox/claude")" CODEX_HOME="$(native "$sandbox/codex")"     "$@" >"$sandbox/pet.log" 2>&1 </dev/null &
+pid=$!
 sleep 2
 if [[ -r /proc/$pid/winpid ]]; then os=$(cat "/proc/$pid/winpid"); else os=$pid; fi
 if [[ ${CONNECT:-} == 1 ]]; then
@@ -89,13 +96,18 @@ fi
 
 sleep "$settle"
 read -r _ cpu ws priv < <(sampler proc "$os")
-[[ $cpu == gone ]] && { echo "$label: the pet exited (see its log)" >&2; cat "$sandbox/pet.log" >&2; exit 1; }
+if [[ $cpu == gone ]]; then
+    echo "$label: the pet exited (is another pet running? it holds the mutex); its log:" >&2
+    cat "$sandbox/pet.log" >&2
+    exit 1
+fi
 
 cpus=()
 for ((i = 0; i < samples; i++)); do
     before=$(sampler proc "$os" | awk '{ print $2 }') s=$(now_ms)
     sleep "$window"
     after=$(sampler proc "$os" | awk '{ print $2 }') e=$(now_ms)
+    [[ $after == gone ]] && { echo "$label: the pet exited during sample $i" >&2; cat "$sandbox/pet.log" >&2; exit 1; }
     cpus+=("$(awk -v b="$before" -v a="$after" -v s="$s" -v e="$e" 'BEGIN { printf "%.2f", (a - b) / (e - s) * 100 }')")
 done
 median=$(printf '%s\n' "${cpus[@]}" | sort -g | awk '{ v[NR] = $1 } END { print (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2 }')

@@ -4,14 +4,15 @@
 # baseline, so drift shows), each Rust pet in between.
 #
 #   scripts/perf/pets-calm-windows.sh [rust exe] [C# exe] > results.tsv
-# A pet that can't be measured prints its reason and the run goes on.
+# The C# pet is the 0.1.0 copy in ~/AiPet-0.1.0 (pet-bench-windows.sh says why not the installed folder). Quit your own
+# pet first. A pet that can't be measured prints its reason and the run goes on.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 exe=; [[ ${OS:-} == Windows_NT ]] && exe=.exe
 rust=${1:-$root/rust/target/release/AiPet$exe}
-csharp=${2:-${LOCALAPPDATA:-}/AiPet/current/AiPet.exe}
+csharp=${2:-$HOME/AiPet-0.1.0/AiPet$exe}
 
 printf 'label\tcpu_median\tcpu_samples\tworking_set_kb\tprivate_kb\n'
 "$here/pet-calm-windows.sh" csharp-sprout Sprout -- "$csharp"

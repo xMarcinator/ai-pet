@@ -8,6 +8,8 @@ The Windows half of FNT-71 task 8 (the MCP server in the pet), moved here on the
 
 **Tooling ready (2026-11-14, tested on Linux only):** `scripts/perf/mcp-memory-windows.sh` (the paired R15 run), `scripts/perf/pet-calm-windows.sh` with `CONNECT=1` / `LISTENER=off` (R13), and `scripts/perf/mcp-client.sh` (curl only; Git Bash has no Python). Judge R15 by the working set: on Linux .NET's private figure counts address space, on Windows it is commit.
 
+**Windows prep (2026-12-01):** the release build of main compiles on Windows with the `SO_EXCLUSIVEADDRUSE` bind (2026-11-25); the port check with a second program is still to do. `mcp-memory-windows.sh` now runs each pair's "on" and "off" pets one after the other, alternating the order, since both take the mutex `Local\AiPetApp`; each phase's readings are compared. `pet-calm-windows.sh`'s `CONNECT` and `LISTENER=off` follow the same fixes. Tried on Windows with a stand-in process only.
+
 **Size:** M
 **Files:** `rust/proofs/mcp-server.md` (its Windows section), `rust/proofs/memory.md`, `scripts/perf/` (Windows versions of `mcp-memory.sh` and `pet-calm.sh`'s CONNECT and LISTENER options, on task 1's sampler)
 
